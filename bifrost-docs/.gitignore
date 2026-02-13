@@ -1,0 +1,33 @@
+# Environment (contains secrets)
+.env
+
+# Data directories (persistent volumes)
+data/
+consume/
+export/
+media/
+cache/
+
+# Python
+*.pyc
+__pycache__/
+*.egg-info/
+.venv/
+venv/
+
+# Docker build artifacts
+*.tar
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Logs
+*.log

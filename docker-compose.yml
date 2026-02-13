@@ -1,0 +1,273 @@
+# ============================================================
+# bifrost-docs — Docker Compose
+# ============================================================
+# Ollama runs NATIVELY on Windows (AMD AI Suite + RX 9070)
+# Docker containers reach it via host.docker.internal:11434
+#
+# Profiles:
+#   dev   — Full stack on workstation (3950X/9070/64GB)
+#   prod  — Lean runtime on server (5800G/32GB)
+#
+# Usage:
+#   1. Start Ollama:  ollama serve
+#   2. Start stack:   docker compose --profile dev up -d
+# ============================================================
+
+networks:
+  bifrost-docs:
+    name: bifrost-docs
+    driver: bridge
+
+volumes:
+  postgres-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${DATA_ROOT}/postgres
+  redis-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${DATA_ROOT}/redis
+  paperless-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${DATA_ROOT}/paperless
+  n8n-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${DATA_ROOT}/n8n
+  ntfy-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${DATA_ROOT}/ntfy
+  qdrant-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${QDRANT_CACHE}
+  open-webui-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${OPEN_WEBUI_CACHE}
+
+services:
+
+  # ========================================================
+  # CORE INFRASTRUCTURE
+  # ========================================================
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: bifrost-docs-postgres
+    restart: unless-stopped
+    profiles: ["dev", "prod"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - bifrost-docs
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: bifrost-docs-redis
+    restart: unless-stopped
+    profiles: ["dev", "prod"]
+    volumes:
+      - redis-data:/data
+    networks:
+      - bifrost-docs
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+  # ========================================================
+  # DOCUMENT LIFECYCLE
+  # ========================================================
+
+  paperless:
+    image: ghcr.io/paperless-ngx/paperless-ngx:latest
+    container_name: bifrost-docs-paperless
+    restart: unless-stopped
+    profiles: ["dev", "prod"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    environment:
+      PAPERLESS_REDIS: redis://redis:6379
+      PAPERLESS_DBHOST: postgres
+      PAPERLESS_DBUSER: ${POSTGRES_USER}
+      PAPERLESS_DBPASS: ${POSTGRES_PASSWORD}
+      PAPERLESS_DBNAME: ${POSTGRES_DB}
+      PAPERLESS_SECRET_KEY: ${PAPERLESS_SECRET_KEY}
+      PAPERLESS_ADMIN_USER: ${PAPERLESS_ADMIN_USER}
+      PAPERLESS_ADMIN_PASSWORD: ${PAPERLESS_ADMIN_PASSWORD}
+      PAPERLESS_URL: ${PAPERLESS_URL}
+      PAPERLESS_TIME_ZONE: ${PAPERLESS_TIME_ZONE}
+      PAPERLESS_OCR_LANGUAGE: ${PAPERLESS_OCR_LANGUAGE}
+      USERMAP_UID: ${USERMAP_UID}
+      USERMAP_GID: ${USERMAP_GID}
+      PAPERLESS_CONSUMER_POLLING: 30
+      PAPERLESS_CONSUMER_RECURSIVE: "true"
+      PAPERLESS_CONSUMER_IGNORE_PATTERN: '[".lrcat","*.jpg","*.jpeg","*.mp3","*.mp4","*.wav","*.png","*.gif","*.bmp","*.tiff","*.tif","*.avi","*.mkv","*.flac","*.aac","*.wma","*.m4a","*.mov"]'
+    volumes:
+      - paperless-data:/usr/src/paperless/data
+      - ${DOCS_CONSUME_PATH}:/usr/src/paperless/consume
+      - ${DOCS_EXPORT_PATH}:/usr/src/paperless/export
+      - ${DOCS_MEDIA_PATH}:/usr/src/paperless/media
+      - ${PAPERLESS_SCRATCH}:/tmp/paperless
+    networks:
+      - bifrost-docs
+
+  # ========================================================
+  # VECTOR DATABASE
+  # ========================================================
+
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: bifrost-docs-qdrant
+    restart: unless-stopped
+    profiles: ["dev", "prod"]
+    ports:
+      - "${QDRANT_HTTP_PORT}:6333"
+      - "${QDRANT_GRPC_PORT}:6334"
+    volumes:
+      - qdrant-data:/qdrant/storage
+    networks:
+      - bifrost-docs
+    environment:
+      QDRANT__SERVICE__GRPC_PORT: 6334
+
+  # ========================================================
+  # AUTOMATION & NOTIFICATIONS
+  # ========================================================
+
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: bifrost-docs-n8n
+    restart: unless-stopped
+    profiles: ["dev", "prod"]
+    ports:
+      - "${N8N_PORT}:5678"
+    environment:
+      N8N_BASIC_AUTH_ACTIVE: "true"
+      N8N_BASIC_AUTH_USER: ${N8N_BASIC_AUTH_USER}
+      N8N_BASIC_AUTH_PASSWORD: ${N8N_BASIC_AUTH_PASSWORD}
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+      GENERIC_TIMEZONE: ${PAPERLESS_TIME_ZONE}
+    volumes:
+      - n8n-data:/home/node/.n8n
+    networks:
+      - bifrost-docs
+
+  ntfy:
+    image: binwiederhier/ntfy:latest
+    container_name: bifrost-docs-ntfy
+    restart: unless-stopped
+    profiles: ["dev", "prod"]
+    ports:
+      - "${NTFY_PORT}:80"
+    volumes:
+      - ntfy-data:/var/lib/ntfy
+    networks:
+      - bifrost-docs
+    command: serve
+    environment:
+      NTFY_BASE_URL: ${NTFY_BASE_URL}
+
+  # ========================================================
+  # BRIDGE SERVICE — Paperless -> Qdrant sync
+  # ========================================================
+
+  bridge:
+    build:
+      context: ./bridge
+      dockerfile: Dockerfile
+    container_name: bifrost-docs-bridge
+    restart: unless-stopped
+    profiles: ["dev", "prod"]
+    depends_on:
+      - paperless
+      - qdrant
+    environment:
+      PAPERLESS_URL: http://paperless:8000
+      PAPERLESS_API_TOKEN: ${PAPERLESS_API_TOKEN}
+      OLLAMA_URL: ${OLLAMA_HOST}
+      QDRANT_URL: http://qdrant:6333
+      EMBED_MODEL: ${OLLAMA_EMBED_MODEL}
+      POLL_INTERVAL: ${BRIDGE_POLL_INTERVAL}
+      CHUNK_SIZE: ${BRIDGE_CHUNK_SIZE}
+      CHUNK_OVERLAP: ${BRIDGE_CHUNK_OVERLAP}
+      STATE_DIR: /shared/state
+      OUTPUT_DIR: /shared/output
+    volumes:
+      - ${SHARED_STATE}:/shared/state
+      - ${SHARED_OUTPUT}:/shared/output
+    networks:
+      - bifrost-docs
+
+  # ========================================================
+  # DEV PROFILE — Chat UI (workstation)
+  # Ollama runs natively on Windows with GPU access
+  # ========================================================
+
+  open-webui-dev:
+    image: ghcr.io/open-webui/open-webui:main
+    container_name: bifrost-docs-webui
+    restart: unless-stopped
+    profiles: ["dev"]
+    ports:
+      - "${OPEN_WEBUI_PORT}:8080"
+    environment:
+      OLLAMA_BASE_URL: ${OLLAMA_HOST}
+      WEBUI_AUTH: "true"
+    volumes:
+      - open-webui-data:/app/backend/data
+    networks:
+      - bifrost-docs
+
+  # ========================================================
+  # PROD PROFILE — Chat UI (5800G server)
+  # Prod Ollama runs in Docker (CPU-only) or uses existing
+  # server Ollama instance — adjust OLLAMA_HOST in .env
+  # ========================================================
+
+  open-webui-prod:
+    image: ghcr.io/open-webui/open-webui:main
+    container_name: bifrost-docs-webui
+    restart: unless-stopped
+    profiles: ["prod"]
+    ports:
+      - "${OPEN_WEBUI_PORT}:8080"
+    environment:
+      OLLAMA_BASE_URL: ${OLLAMA_HOST}
+      WEBUI_AUTH: "true"
+    volumes:
+      - open-webui-data:/app/backend/data
+    networks:
+      - bifrost-docs

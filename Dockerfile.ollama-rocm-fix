@@ -1,0 +1,23 @@
+# Patched Ollama ROCm image for RDNA4 (gfx1201)
+#
+# Fixes the TensileLibrary_lazy_gfx1201.dat path issue where hipblaslt
+# looks for the file in hipblaslt/library/ but it only exists under
+# rocblas/library/. This causes "Heuristic Fetch Failed" errors and
+# slower inference without the fix.
+#
+# Build:
+#   docker build -f Dockerfile.ollama-rocm-fix -t bifrost-ollama-rocm .
+#
+# Use in docker-compose.yml:
+#   image: bifrost-ollama-rocm
+
+FROM ollama/ollama:rocm
+
+RUN mkdir -p /usr/lib/ollama/rocm/hipblaslt/library && \
+    for f in /usr/lib/ollama/rocm/rocblas/library/TensileLibrary*gfx1201*; do \
+      [ -f "$f" ] && ln -sf "$f" /usr/lib/ollama/rocm/hipblaslt/library/$(basename "$f"); \
+    done; \
+    for f in /usr/lib/ollama/rocm/rocblas/library/TensileLibrary*gfx1200*; do \
+      [ -f "$f" ] && ln -sf "$f" /usr/lib/ollama/rocm/hipblaslt/library/$(basename "$f"); \
+    done; \
+    echo "TensileLibrary symlinks created for gfx1200/gfx1201" || true

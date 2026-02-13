@@ -1,0 +1,7 @@
+data/
+consume/
+export/
+media/
+.env
+*.pyc
+__pycache__/
