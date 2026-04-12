@@ -135,15 +135,22 @@ def run_case_through_autopilot(case: dict) -> dict:
     }
 
 
-def run_harness(split: str = "all") -> dict:
+def run_harness(split: str = "all", max_cases: int = 0) -> dict:
     """
     Run eval harness on the specified split.
     Returns the score record (also appended to scores.jsonl).
+
+    Args:
+        split: "all", "train", or "holdout"
+        max_cases: if >0, only run the first N cases (for smoke tests)
     """
     cases = load_cases(split)
     if not cases:
         log.error(f"No cases found for split '{split}'")
         return {}
+
+    if max_cases > 0:
+        cases = cases[:max_cases]
 
     log.info(f"Running harness: split={split}, cases={len(cases)}")
 

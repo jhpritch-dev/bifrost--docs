@@ -176,12 +176,21 @@ def deduplicate(entries: list[dict]) -> list[dict]:
 def export_sft(
     include_traces: bool = False,
     min_examples: int = 50,
+    decisions_path: Path | None = None,
+    output_path: Path | None = None,
 ) -> list[dict]:
     """
     Main export: parse sources, filter, deduplicate, write JSONL.
+
+    Args:
+        decisions_path: override default DECISIONS_PATH
+        output_path: override default OUTPUT_PATH
     """
-    print(f"Parsing {DECISIONS_PATH}...")
-    entries = parse_decisions_md(DECISIONS_PATH)
+    _decisions = decisions_path or DECISIONS_PATH
+    _output = output_path or OUTPUT_PATH
+
+    print(f"Parsing {_decisions}...")
+    entries = parse_decisions_md(_decisions)
     print(f"  Found {len(entries)} qualifying entries from decisions.md")
 
     if include_traces:
@@ -194,8 +203,8 @@ def export_sft(
     print(f"After dedup: {len(entries)} examples")
 
     # Write output
-    OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with open(OUTPUT_PATH, "w", encoding="utf-8") as f:
+    _output.parent.mkdir(parents=True, exist_ok=True)
+    with open(_output, "w", encoding="utf-8") as f:
         for entry in entries:
             record = {
                 "instruction": entry["instruction"],
@@ -203,7 +212,7 @@ def export_sft(
             }
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
-    print(f"Wrote {len(entries)} examples to {OUTPUT_PATH}")
+    print(f"Wrote {len(entries)} examples to {_output}")
 
     if len(entries) < min_examples:
         print(
@@ -236,11 +245,25 @@ def main():
         action="store_true",
         help="Also include execution_traces.jsonl as a source",
     )
+    parser.add_argument(
+        "--decisions",
+        type=str,
+        default=None,
+        help="Path to decisions.md (default: PROJECT_ROOT/decisions.md)",
+    )
+    parser.add_argument(
+        "--output",
+        type=str,
+        default=None,
+        help="Output JSONL path (default: evals/sft_export.jsonl)",
+    )
     args = parser.parse_args()
 
     entries = export_sft(
         include_traces=args.include_traces,
         min_examples=args.min_examples,
+        decisions_path=Path(args.decisions) if args.decisions else None,
+        output_path=Path(args.output) if args.output else None,
     )
 
     if not entries:
